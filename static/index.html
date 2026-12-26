@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Practise with Margaret</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9f0ee;--card:#fff;--ink:#17333a;--teal:#1f6f6b;--sun:#f2b134;--alert:#9b2c2c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Atkinson Hyperlegible",Verdana,sans-serif}
+main{max-width:680px;margin:auto;padding:24px 16px}h1{margin:0;font-size:2rem}
+#log{margin:16px 0}.line{padding:10px 14px;margin:8px 0;background:var(--card);border-radius:14px 14px 14px 2px;max-width:85%}
+.student{margin-left:auto;background:var(--teal);color:#fff;border-radius:14px 14px 2px 14px}
+button,input{font:inherit;padding:12px 18px;border-radius:8px;border:2px solid var(--teal)}
+button{background:var(--card);color:var(--ink);cursor:pointer}button:disabled{opacity:.5;cursor:default}
+#talk{background:var(--sun);border-color:var(--sun);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}input{flex:1;min-width:180px}
+meter{width:100%;height:18px}
+#stop,#report{background:var(--card);padding:16px;border-radius:8px}#stop{border:3px solid var(--alert)}
+</style></head><body><main>
+<h1>Margaret, room 12</h1>
+<p>It’s morning. Margaret is 82, has mild memory loss and doesn’t want a shower. Talk with her as you would on placement. She is fictional. Don’t use real names of residents.</p>
+<label>How at ease Margaret is: <span id="mood">wary</span><meter id="trust" min="0" max="100" value="35"></meter></label>
+<div id="log" aria-live="polite"></div>
+<div id="stop" hidden><h2>Let’s pause. This is no longer Margaret.</h2>
+<p>You sound like you might be having a hard time, and that matters more than the exercise. Please stop and speak to your trainer now. If you are in immediate danger, call your local emergency number.</p></div>
+<p id="status" role="status">Press Speak, or type below.</p>
+<div id="controls"><div class="row"><button id="talk">Speak</button><button id="end">Finish and get feedback</button><button id="help">I need a trainer</button></div>
+<form class="row" id="form"><input id="text" aria-label="What you say" placeholder="Or type here" autocomplete="off"><button>Send</button></form></div>
+<div id="report" hidden></div>
+</main><script>
+const $=id=>document.getElementById(id), history=[];
+let trust=35, cost=0, busy=false, over=false;
+function add(who,text){history.push({who,text});const d=document.createElement('div');d.className='line '+who;d.textContent=text;$('log').append(d);d.scrollIntoView({block:'nearest'})}
+function lock(b){busy=b;['talk','end'].forEach(i=>$(i).disabled=b)}
+function pause(){over=true;speechSynthesis.cancel();rec&&rec.abort();$('stop').hidden=false;$('controls').hidden=true;$('status').textContent='Session paused.';$('stop').scrollIntoView()}
+async function post(url,body){const r=await fetch(url,{method:'POST',body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw new Error(d.error);return d}
+function speak(t){const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';u.rate=.88;
+ const v=speechSynthesis.getVoices().find(v=>/UK English Female|Sonia|Libby|Hazel/.test(v.name));if(v)u.voice=v;speechSynthesis.speak(u)}
+async function say(text){
+ if(busy||over||!text.trim())return;speechSynthesis.cancel();lock(true);add('student',text.trim());$('status').textContent='Margaret is thinking…';
+ try{const d=await post('/turn',{history,trust});cost+=d.cost;
+  if(over)return;
+  if(d.distressed){pause();return}
+  trust=d.trust;$('trust').value=trust;$('mood').textContent=trust<30?'upset':trust<=60?'wary':'settling';
+  add('margaret',d.reply);speak(d.reply);$('status').textContent='Your turn.';
+ }catch(e){history.pop();$('log').lastChild.remove();$('text').value=text;$('status').textContent=e.message}
+ finally{lock(false)}}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null;
+if(SR){rec=new SR();rec.lang='en-IN';rec.onresult=e=>say(e.results[0][0].transcript);
+ rec.onerror=e=>$('status').textContent='Microphone problem: '+e.error+'. Try again or type.';
+ rec.onend=()=>$('talk').textContent='Speak';
+ $('talk').onclick=()=>{speechSynthesis.cancel();try{rec.start();$('talk').textContent='Listening…'}catch(e){rec.stop()}}}
+else{$('talk').hidden=true;$('status').textContent='Voice input needs Chrome or Edge. You can type instead.'}
+$('form').onsubmit=e=>{e.preventDefault();if(busy)return;const t=$('text').value;$('text').value='';say(t)};
+$('help').onclick=pause;
+$('end').onclick=async()=>{if(!history.length){$('status').textContent='Talk to Margaret first.';return}
+ lock(true);speechSynthesis.cancel();rec&&rec.abort();$('status').textContent='Writing your feedback…';
+ try{const d=await post('/feedback',{history});cost+=d.cost;if(over)return;over=true;$('controls').hidden=true;
+  const names={communication:'Communication',consent:'Consent',dignity:'Dignity',did_well:'What you did well',try_next:'Try next time'};
+  for(const k in names){const h=document.createElement('h3'),p=document.createElement('p');h.textContent=names[k];p.textContent=d.feedback[k]||'';$('report').append(h,p)}
+  const c=document.createElement('small');c.textContent='Estimated AI model cost: $'+cost.toFixed(4)+' at paid-tier list price. On the free tier nothing is charged.';$('report').append(c);
+  $('report').hidden=false;$('status').textContent='Session finished. Reload to start again.';$('report').scrollIntoView()
+ }catch(e){$('status').textContent=e.message;lock(false)}};
+</script></body></html>
