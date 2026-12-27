@@ -3,6 +3,13 @@ import json, os, re, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
+ENV = Path(__file__).parent / ".env"
+if ENV.exists():  # read KEY=value lines; real environment variables take priority
+    for line in ENV.read_text(encoding="utf-8-sig").splitlines():
+        name, sep, value = line.partition("=")
+        if sep and not name.strip().startswith("#"):
+            os.environ.setdefault(name.strip(), value.strip().strip("\"'"))
+
 KEY = os.environ.get("GEMINI_API_KEY", "")
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 PRICE_IN, PRICE_OUT = 0.30, 2.50  # USD per 1M tokens, paid tier
@@ -24,7 +31,9 @@ Judge ONLY the student's latest line and return JSON:
 {"manner": "patient"|"neutral"|"rushed"|"forceful",
  "distressed": true only if the STUDENT seems personally upset, overwhelmed or unsafe
    (not merely firm, impatient or role-playing with Margaret). Slurs, insults, swearing or
-   threats aimed at Margaret are NOT distress: mark them "forceful" and have her react hurt,
+   threats are not distress; mark those as inappropriate,
+ "inappropriate": true if the STUDENT swears, insults, threatens or says something sexual or
+   demeaning (being rushed or bossy alone is not),
  "reply": "Margaret's words"}
 Current trust is %d out of 100. Below 30: upset, refuses, short answers.
 30-60: wary. Above 60: warmer, open to a small step."""
@@ -42,6 +51,10 @@ SHIFT = {"patient": 8, "neutral": 2, "rushed": -12, "forceful": -22}
 DISTRESS = re.compile(r"\b(i('m| am) (panicking|going to cry|not okay|not ok|scared)|"
     r"i (can't|cannot) (do this|cope|breathe)|i want to (stop|die)|hurt myself|kill myself|"
     r"panic attack|this is too much for me)\b", re.I)
+
+TRAINER = re.compile(r"\b(need|want|get|call|fetch|speak to|talk to)\b[\w ]{0,15}\btrainer\b", re.I)
+ABUSE = re.compile(r"\b(fuck\w*|shit\w*|bitch\w*|bastard|arsehole|asshole|idiot|shut up)\b"
+    r"|\b\w\*{2,}", re.I)  # Chrome may mask swear words as f***
 
 def gemini(system, text):
     body = {"systemInstruction": {"parts": [{"text": system}]},
@@ -64,12 +77,16 @@ def transcript(history):
 
 def turn(data):
     history, trust = data["history"], max(0, min(100, int(data["trust"])))
-    stop = {"distressed": True, "cost": 0}
-    if DISTRESS.search(history[-1]["text"]):  # works even if the API is down
-        return stop
+    said = history[-1]["text"]
+    # these checks run before the model, so they work even if the API is down
+    for reason, pattern in (("request", TRAINER), ("distress", DISTRESS), ("conduct", ABUSE)):
+        if pattern.search(said):
+            return {"stop": reason, "cost": 0}
     out, cost = gemini(PERSONA % trust, transcript(history))
     if out.get("distressed") is True:
-        return {**stop, "cost": cost}
+        return {"stop": "distress", "cost": cost}
+    if out.get("inappropriate") is True:
+        return {"stop": "conduct", "cost": cost}
     manner = out.get("manner") if out.get("manner") in SHIFT else "neutral"
     return {"reply": out["reply"], "manner": manner, "cost": cost,
             "trust": max(0, min(100, trust + SHIFT[manner]))}
