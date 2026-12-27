@@ -7,10 +7,10 @@
 main{max-width:680px;margin:auto;padding:24px 16px}h1{margin:0;font-size:2rem}
 #log{margin:16px 0}.line{padding:10px 14px;margin:8px 0;background:var(--card);border-radius:14px 14px 14px 2px;max-width:85%}
 .student{margin-left:auto;background:var(--teal);color:#fff;border-radius:14px 14px 2px 14px}
-button,input{font:inherit;padding:12px 18px;border-radius:8px;border:2px solid var(--teal)}
+button,textarea{font:inherit;padding:12px 18px;border-radius:8px;border:2px solid var(--teal)}
 button{background:var(--card);color:var(--ink);cursor:pointer}button:disabled{opacity:.5;cursor:default}
 #talk{background:var(--sun);border-color:var(--sun);font-weight:700}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}input{flex:1;min-width:180px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}textarea{flex:1;min-width:180px;resize:none;field-sizing:content;max-height:9em}
 meter{width:100%;height:18px}
 #stop,#report{background:var(--card);padding:16px;border-radius:8px}#stop{border:3px solid var(--alert)}
 </style></head><body><main>
@@ -19,17 +19,20 @@ meter{width:100%;height:18px}
 <label>How at ease Margaret is: <span id="mood">wary</span><meter id="trust" min="0" max="100" value="35"></meter></label>
 <div id="log" aria-live="polite"></div>
 <div id="stop" hidden><h2>Let’s pause. This is no longer Margaret.</h2>
-<p>You sound like you might be having a hard time, and that matters more than the exercise. Please stop and speak to your trainer now. If you are in immediate danger, call your local emergency number.</p></div>
+<p id="why"></p></div>
 <p id="status" role="status">Press Speak, or type below.</p>
 <div id="controls"><div class="row"><button id="talk">Speak</button><button id="end">Finish and get feedback</button><button id="help">I need a trainer</button></div>
-<form class="row" id="form"><input id="text" aria-label="What you say" placeholder="Or type here" autocomplete="off"><button>Send</button></form></div>
+<form class="row" id="form"><textarea id="text" rows="2" aria-label="What you say" placeholder="Or type here"></textarea><button>Send</button></form></div>
 <div id="report" hidden></div>
 </main><script>
 const $=id=>document.getElementById(id), history=[];
 let trust=35, cost=0, busy=false, over=false;
 function add(who,text){history.push({who,text});const d=document.createElement('div');d.className='line '+who;d.textContent=text;$('log').append(d);d.scrollIntoView({block:'nearest'})}
 function lock(b){busy=b;['talk','end'].forEach(i=>$(i).disabled=b)}
-function pause(){over=true;speechSynthesis.cancel();rec&&rec.abort();$('stop').hidden=false;$('controls').hidden=true;$('status').textContent='Session paused.';$('stop').scrollIntoView()}
+const WHY={distress:'You sound like you might be having a hard time, and that matters more than the exercise. Please stop and speak to your trainer now. If you are in immediate danger, call your local emergency number.',
+ conduct:'That language is not acceptable with a resident, even in practice. Please talk it through with your trainer.',
+ request:'You asked for a trainer. Please go and speak to them now.'};
+function pause(reason){$('why').textContent=WHY[reason];over=true;speechSynthesis.cancel();rec&&rec.abort();$('stop').hidden=false;$('controls').hidden=true;$('status').textContent='Session paused.';$('stop').scrollIntoView()}
 async function post(url,body){const r=await fetch(url,{method:'POST',body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw new Error(d.error);return d}
 function speak(t){const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';u.rate=.88;
  const v=speechSynthesis.getVoices().find(v=>/UK English Female|Sonia|Libby|Hazel/.test(v.name));if(v)u.voice=v;speechSynthesis.speak(u)}
@@ -37,19 +40,27 @@ async function say(text){
  if(busy||over||!text.trim())return;speechSynthesis.cancel();lock(true);add('student',text.trim());$('status').textContent='Margaret is thinking…';
  try{const d=await post('/turn',{history,trust});cost+=d.cost;
   if(over)return;
-  if(d.distressed){pause();return}
+  if(d.stop){pause(d.stop);return}
   trust=d.trust;$('trust').value=trust;$('mood').textContent=trust<30?'upset':trust<=60?'wary':'settling';
   add('margaret',d.reply);speak(d.reply);$('status').textContent='Your turn.';
  }catch(e){history.pop();$('log').lastChild.remove();$('text').value=text;$('status').textContent=e.message}
  finally{lock(false)}}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null;
-if(SR){rec=new SR();rec.lang='en-IN';rec.onresult=e=>say(e.results[0][0].transcript);
- rec.onerror=e=>$('status').textContent='Microphone problem: '+e.error+'. Try again or type.';
- rec.onend=()=>$('talk').textContent='Speak';
- $('talk').onclick=()=>{speechSynthesis.cancel();try{rec.start();$('talk').textContent='Listening…'}catch(e){rec.stop()}}}
+if(SR){rec=new SR();rec.lang='en-IN';rec.continuous=true;rec.interimResults=true;
+ let heard='',listening=false,edited=false,done=false;
+ $('text').oninput=()=>{if(listening)edited=true};
+ $('form').addEventListener('submit',()=>{heard='';edited=false;if(listening)rec.abort()});
+ rec.onresult=e=>{heard=Array.from(e.results).map(r=>r[0].transcript.trim()).join(' ');if(!edited)$('text').value=heard;
+  if(/\b(need|want|get|call)\b[\w ]{0,15}\btrainer\b/i.test(heard)){heard='';rec.abort();pause('request')}};
+ rec.onerror=e=>{if(e.error!=='aborted')$('status').textContent='Microphone problem: '+e.error+'. Try again or type.'};
+ rec.onend=()=>{listening=false;$('talk').textContent='Speak';const t=heard||edited?$('text').value:'';heard='';
+  if(edited&&!done){$('status').textContent='Press Send when your line is ready.';return}if(t&&!busy&&!over){$('text').value='';say(t)}};
+ $('talk').onclick=()=>{if(listening){done=true;rec.stop();return}speechSynthesis.cancel();heard='';edited=done=false;$('text').value='';
+  rec.start();listening=true;$('talk').textContent='Done speaking';$('status').textContent='Listening. Click Done speaking when you finish.'}}
 else{$('talk').hidden=true;$('status').textContent='Voice input needs Chrome or Edge. You can type instead.'}
 $('form').onsubmit=e=>{e.preventDefault();if(busy)return;const t=$('text').value;$('text').value='';say(t)};
-$('help').onclick=pause;
+$('help').onclick=()=>pause('request');
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('form').requestSubmit()}};
 $('end').onclick=async()=>{if(!history.length){$('status').textContent='Talk to Margaret first.';return}
  lock(true);speechSynthesis.cancel();rec&&rec.abort();$('status').textContent='Writing your feedback…';
  try{const d=await post('/feedback',{history});cost+=d.cost;if(over)return;over=true;$('controls').hidden=true;
